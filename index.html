@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>КраткоСкан</title>
 <script src="https://telegram.org"></script>
-<script src="https://unpkg.com"></script>
+<script src="https://jsdelivr.net"></script>
 <style>
 :root { --bg: var(--tg-theme-bg-color, #f4f4f9); --sec: var(--tg-theme-secondary-bg-color, #ffffff); --txt: var(--tg-theme-text-color, #1c1c1e); --hint: var(--tg-theme-hint-color, #8e8e93); --btn: var(--tg-theme-button-color, #2481cc); --btn-txt: var(--tg-theme-button-text-color, #ffffff); }
 * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -99,26 +99,65 @@ document.getElementById('uploadPhotoBtn').addEventListener('click', () => photoI
 photoInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
+
+  if (typeof Tesseract === 'undefined') {
+    ocrStatus.style.display = 'block';
+    ocrStatus.textContent = '❌ Модуль сканера не загрузился. Обновите страницу.';
+    return;
+  }
+
   ocrStatus.style.display = 'block';
-  ocrStatus.textContent = 'Загрузка сканера...';
+  ocrStatus.textContent = 'Подготовка фото...';
   document.getElementById('summarizeBtn').disabled = true;
+
   try {
-    const worker = await Tesseract.createWorker('rus+eng', 1, {
-      logger: m => { if (m.status === 'recognizing text') ocrStatus.textContent = 'Читаю фото: ' + Math.round(m.progress * 100) + '%'; }
+    const imgDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxDim = 1600;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+            else { w = Math.round(w * maxDim / h); h = maxDim; }
+          }
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
     });
-    const ret = await worker.recognize(file);
+
+    ocrStatus.textContent = 'Загрузка словаря (первый раз ~10 сек)...';
+    const worker = await Tesseract.createWorker(['rus', 'eng'], 1, {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          ocrStatus.textContent = 'Читаю фото: ' + Math.round(m.progress * 100) + '%';
+        }
+      }
+    });
+
+    const ret = await worker.recognize(imgDataUrl);
     await worker.terminate();
+
     const txt = ret.data.text.trim();
     if (txt) {
       inputEl.value = txt;
       updateCount();
       ocrStatus.textContent = '✅ Текст распознан!';
-      setTimeout(() => { ocrStatus.style.display = 'none'; }, 2000);
+      setTimeout(() => { ocrStatus.style.display = 'none'; }, 2500);
     } else {
-      ocrStatus.textContent = '⚠️ Текст не найден.';
+      ocrStatus.textContent = '⚠️ Текст на фото не найден.';
     }
   } catch (err) {
-    ocrStatus.textContent = '❌ Ошибка чтения фото.';
+    ocrStatus.textContent = '❌ Ошибка: ' + (err.message || 'не удалось прочитать фото');
   } finally {
     document.getElementById('summarizeBtn').disabled = false;
     photoInput.value = '';

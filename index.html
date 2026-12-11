@@ -80,7 +80,7 @@ s1.onload = () => { if (window.Telegram && window.Telegram.WebApp) { window.Tele
 document.body.appendChild(s1);
 
 const s2 = document.createElement('script');
-s2.src = 'https://jsdelivr.net' + '/npm/tesseract.js@5/dist/tesseract.min.js';
+s2.src = 'https://cdn.' + 'jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
 document.body.appendChild(s2);
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 if (tg) { tg.expand(); tg.ready(); }

@@ -269,3 +269,211 @@ renderHistory();
 </script>
 </body>
 </html>
+<script>
+const s1 = document.createElement('script');
+s1.src = 'https://telegram.org' + '/js/telegram-web-app.js';
+s1.onload = () => { if (window.Telegram && window.Telegram.WebApp) { window.Telegram.WebApp.expand(); window.Telegram.WebApp.ready(); } };
+document.body.appendChild(s1);
+
+let currentMode = 'bullets';
+let attachedBase64 = '';
+
+const inputEl = document.getElementById('inputText');
+const charCountEl = document.getElementById('charCount');
+const photoInput = document.getElementById('photoInput');
+const previewWrap = document.getElementById('previewWrap');
+const photoPreview = document.getElementById('photoPreview');
+const settingsBox = document.getElementById('settingsBox');
+const apiKeyInput = document.getElementById('apiKeyInput');
+
+apiKeyInput.value = localStorage.getItem('groq_api_key') || '';
+
+document.getElementById('toggleSettingsBtn').addEventListener('click', () => {
+  settingsBox.style.display = settingsBox.style.display === 'block' ? 'none' : 'block';
+});
+
+document.getElementById('saveKeyBtn').addEventListener('click', () => {
+  const k = apiKeyInput.value.trim();
+  if (!k) return alert('Вставьте ключ API Groq (начинается с gsk_...)');
+  localStorage.setItem('groq_api_key', k);
+  settingsBox.style.display = 'none';
+  alert('✅ Ключ Groq сохранён!');
+});
+
+function updateCount() { charCountEl.textContent = inputEl.value.length + ' символов'; }
+inputEl.addEventListener('input', updateCount);
+
+document.getElementById('clearInputBtn').addEventListener('click', () => {
+  inputEl.value = '';
+  attachedBase64 = '';
+  previewWrap.style.display = 'none';
+  photoInput.value = '';
+  updateCount();
+  document.getElementById('resultBox').style.display = 'none';
+});
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMode = btn.getAttribute('data-mode');
+  });
+});
+
+document.getElementById('uploadPhotoBtn').addEventListener('click', () => photoInput.click());
+
+document.getElementById('removeImgBtn').addEventListener('click', () => {
+  attachedBase64 = '';
+  previewWrap.style.display = 'none';
+  photoInput.value = '';
+});
+
+photoInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const maxDim = 1500;
+      let w = img.width, h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+        else { w = Math.round(w * maxDim / h); h = maxDim; }
+      }
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      photoPreview.src = dataUrl;
+      previewWrap.style.display = 'block';
+      attachedBase64 = dataUrl;
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+async function summarizeWithGroq(text, dataUrlImg, mode, apiKey) {
+  const prompts = {
+    bullets: 'Внимательно прочитай весь текст (включая рукописный почерк на фото, если оно прикреплено) и сделай краткий, структурированный конспект в виде маркированного списка (3–5 главных тезисов). Отвечай только на русском языке, без вступлений.',
+    short: 'Внимательно прочитай весь текст (включая рукописный почерк на фото, если оно прикреплено) и сократи его ровно до 1–2 емких предложений на русском языке. Без вступлений.',
+    essence: 'Внимательно прочитай весь текст (включая рукописный почерк на фото, если оно прикреплено) и сформулируй самую главную суть в одном коротком предложении на русском языке. Без вступлений.'
+  };
+
+  const userContent = [{ type: 'text', text: prompts[mode] + (text ? '\n\nТекст:\n' + text : '') }];
+  if (dataUrlImg) {
+    userContent.push({ type: 'image_url', image_url: { url: dataUrlImg } });
+  }
+
+  const url = 'https://groq.com' + '/openai/v1/chat/completions';
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + apiKey
+    },
+    body: JSON.stringify({
+      model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      messages: [{ role: 'user', content: userContent }],
+      temperature: 0.3,
+      max_tokens: 1024
+    })
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error && data.error.message ? data.error.message : 'Ошибка запроса к Groq');
+  }
+  return data.choices[0].message.content.trim();
+}
+
+document.getElementById('summarizeBtn').addEventListener('click', async () => {
+  const text = inputEl.value.trim();
+  const apiKey = localStorage.getItem('groq_api_key');
+
+  if (!apiKey) {
+    settingsBox.style.display = 'block';
+    return alert('Сначала нажмите «⚙️ API-ключ», вставьте ваш ключ Groq (gsk_...) и сохраните его.');
+  }
+  if (!text && !attachedBase64) {
+    return alert('Вставьте текст или прикрепите фото тетради.');
+  }
+
+  const btn = document.getElementById('summarizeBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Читаю и сокращаю...';
+
+  try {
+    const summary = await summarizeWithGroq(text, attachedBase64, currentMode, apiKey);
+    document.getElementById('resultText').textContent = summary;
+    document.getElementById('resultBox').style.display = 'block';
+    saveHistory(text || '[Фото конспекта]', summary, currentMode);
+  } catch (err) {
+    alert('Ошибка: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✨ Сократить с нейросетью';
+  }
+});
+
+document.getElementById('copyBtn').addEventListener('click', () => {
+  navigator.clipboard.writeText(document.getElementById('resultText').textContent).then(() => alert('Скопировано!'));
+});
+
+document.getElementById('sendBtn').addEventListener('click', () => {
+  const text = document.getElementById('resultText').textContent;
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg && tg.sendData) tg.sendData(JSON.stringify({ action: 'summary', result: text }));
+  else alert('Работает при открытии из меню бота.');
+});
+
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem('kratko_history')) || []; } catch (e) { return []; }
+}
+
+function saveHistory(original, summary, mode) {
+  const h = getHistory();
+  const names = { bullets: 'Тезисы', short: '1-2 фразы', essence: 'Главная суть' };
+  const d = new Date();
+  const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  h.unshift({ id: Date.now(), date: time, mode: names[mode], original, summary });
+  if (h.length > 20) h.pop();
+  localStorage.setItem('kratko_history', JSON.stringify(h));
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = document.getElementById('historyList');
+  const h = getHistory();
+  if (!h.length) { list.innerHTML = '<div class="empty-history">История пуста</div>'; return; }
+  list.innerHTML = '';
+  h.forEach(item => {
+    const div = document.createElement('div');
+    div.className = 'history-item';
+    div.innerHTML = '<div class="history-meta"><span></span><span></span></div><div class="history-preview"></div>';
+    const spans = div.querySelectorAll('span');
+    spans[0].textContent = item.mode;
+    spans[1].textContent = item.date;
+    div.querySelector('.history-preview').textContent = item.summary;
+    div.addEventListener('click', () => {
+      inputEl.value = item.original;
+      updateCount();
+      document.getElementById('resultText').textContent = item.summary;
+      document.getElementById('resultBox').style.display = 'block';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    list.appendChild(div);
+  });
+}
+
+document.getElementById('clearHistoryBtn').addEventListener('click', () => {
+  localStorage.removeItem('kratko_history');
+  renderHistory();
+});
+
+renderHistory();
+</script>
+</body>
+</html>

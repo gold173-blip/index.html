@@ -195,7 +195,7 @@ async function summarizeWithGroq(text, dataUrlImg, mode, apiKey) {
     userContent.push({ type: 'image_url', image_url: { url: dataUrlImg } });
   }
 
-  const url = 'https://api.' + 'https://groq.com';
+  const url = 'https://api.groq.' + 'com/openai/v1/chat/completions';
   const response = await fetch(url, {
     method: 'POST',
     headers: {
